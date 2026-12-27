@@ -10,7 +10,7 @@ import android.os.ParcelFileDescriptor;
  */
 interface IShellCapture {
     /**
-     * Starts capturing the call; mode is CaptureStream.MODE_PHONE or MODE_INTERNET. Returns the
+     * Starts capturing the call; mode is one of the CaptureStream.MODE_ constants. Returns the
      * read end of a pipe that carries a 16-byte header (see CaptureStream) followed by 16-bit
      * PCM, or null if capture could not start.
      */

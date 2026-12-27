@@ -197,6 +197,14 @@ During a phone call it opens the `VOICE_UPLINK` and `VOICE_DOWNLINK` audio sourc
 the other side, separately) and streams the raw audio to the app through a pipe. Levelling,
 mixing, encoding and storage happen in the app as usual.
 
+Some phones, a Xiaomi 14T Pro for example, deliver the other side from both of those sources and
+yours from neither. Android does not say which phones do, but the recording shows it: both sides
+are equally loud, at the same moments. When Myna finds that at the end of a call, it keeps the
+standard quality recording next to the high quality one, and reads the following phone calls from
+`VOICE_CALL` in stereo, which on that phone has one side of the call in each channel. If that turns
+out no better, it goes back to the two sources for good. A phone on which they work never leaves
+them.
+
 Internet calls do not use the telephony audio, so there is nothing to read there. For those the
 service records your side from the microphone and the other side from what the calling app
 plays: it registers an audio policy that routes a copy of everything played as "voice
@@ -436,7 +444,8 @@ such as Wi-Fi calling on certain phones, are not routed where the shell user can
 the capture never heard the other person. In all of these cases the low quality recording is
 kept. The line `high quality: finished` shows what the capture contained: for how long each side
 was heard, and for how long the other person's side carried any sound at all (0 ms means the
-capture was dead).
+capture was dead). `both sides carried the same voice` means that the phone delivered one of you
+twice; the next phone call is then read from a different source.
 
 To check whether a phone exposes call audio at all, without installing Shizuku, a debug build
 contains a probe that runs the capture service over adb. Start it during a call:
@@ -449,8 +458,10 @@ adb shell rm /data/local/tmp/callrec.apk
 ```
 
 It captures for 20 seconds, stores nothing, and prints the level of each side of the call. Use
-`internet` instead of `phone` during a WhatsApp-style call. `internet tone` needs no call at all:
-it plays a faint tone the way a calling app would and checks that the capture hears it.
+`phone stereo` to read a phone call from the stereo source described under
+[High quality recording](#high-quality-recording), and `internet` during a WhatsApp-style call.
+`internet tone` needs no call at all: it plays a faint tone the way a calling app would and checks
+that the capture hears it.
 
 ## Known limits
 
@@ -461,7 +472,10 @@ it plays a faint tone the way a calling app would and checks that the capture he
   plays its audio, so it may work with some apps and not with others.
 - With high quality on, a call can end up with two recordings: when the high quality one
   started late or dropped out, or the other person was barely heard in it, the complete standard
-  quality recording is kept next to it.
+  quality recording is kept next to it. On a phone that delivers the other person on both sides,
+  this also happens on the first phone call, before Myna has switched to a source that works.
+- With **Keep the two sides separate** on, who is left and who is right depends on the phone when
+  a call is read from the stereo source. The order Myna expects was seen on one phone, a Xiaomi 14T Pro.
 - The quality shown during a call is what is being captured at that moment. If the high quality
   capture turns out to have missed the other person, the standard quality recording is the one kept.
 - A recording interrupted by a crash or reboot is lost (the .m4a index is written at the end).

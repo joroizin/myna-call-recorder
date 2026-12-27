@@ -1,7 +1,9 @@
 package io.github.joroizin.callrecorder.audio
 
 import io.github.joroizin.callrecorder.shell.CaptureStream
+import kotlin.math.abs
 import kotlin.math.log10
+import kotlin.math.max
 
 /** What a direct capture contained, measured on the raw signal before any gain. */
 data class DirectStats(
@@ -27,6 +29,11 @@ data class DirectStats(
      * a line on which nobody is talking. A dead capture path stays at zero here.
      */
     val farEndSignalMs: Long = farEndActiveMs,
+    /**
+     * Both sides carried the same sound: equally loud, and at the same moments. Two people never
+     * talk like that, so it is one of them twice and the other one is missing.
+     */
+    val sameOnBothSides: Boolean = false,
 )
 
 /**
@@ -55,6 +62,7 @@ class DirectMixer(
     private val sumSquares = DoubleArray(channels)
     private val activeFrames = LongArray(channels)
     private val signalFrames = LongArray(channels)
+    private var allActiveFrames = 0L
 
     /**
      * Processes [count] interleaved frames from [input] and writes the result to [output], which
@@ -63,6 +71,7 @@ class DirectMixer(
     fun process(input: ShortArray, count: Int, output: ShortArray): Int {
         if (count <= 0) return 0
         if (scratch[0].size < count) scratch = Array(channels) { ShortArray(count) }
+        var allActive = true
         for (c in 0 until channels) {
             val channel = scratch[c]
             var squares = 0.0
@@ -75,10 +84,11 @@ class DirectMixer(
             }
             sumSquares[c] += squares
             val meanSquare = squares / count
-            if (meanSquare >= ACTIVE_MEAN_SQUARE) activeFrames[c] += count.toLong()
+            if (meanSquare >= ACTIVE_MEAN_SQUARE) activeFrames[c] += count.toLong() else allActive = false
             if (meanSquare >= SIGNAL_MEAN_SQUARE) signalFrames[c] += count.toLong()
             gains?.get(c)?.process(channel, count)
         }
+        if (allActive) allActiveFrames += count.toLong()
         frames += count
 
         if (channels == 1) {
@@ -111,7 +121,20 @@ class DirectMixer(
             completed = completed,
             nearEndActiveMs = activeFrames[0] * 1000L / format.sampleRate,
             farEndSignalMs = signalFrames[far] * 1000L / format.sampleRate,
+            sameOnBothSides = sameOnBothSides(),
         )
+    }
+
+    /**
+     * The samples themselves cannot be compared: the two sides can come from two recorders, which
+     * do not start at the same instant.
+     */
+    private fun sameOnBothSides(): Boolean {
+        if (channels != 2) return false
+        val longest = max(activeFrames[0], activeFrames[1])
+        return longest * 1000L / format.sampleRate >= SAME_MIN_ACTIVE_MS &&
+            abs(levelDb(0) - levelDb(1)) <= SAME_LEVEL_DB &&
+            allActiveFrames >= longest * SAME_OVERLAP
     }
 
     private fun levelDb(channel: Int): Float {
@@ -132,6 +155,18 @@ class DirectMixer(
          * hiss of a connected line is usually above it.
          */
         const val SIGNAL_MEAN_SQUARE = 3.3 * 3.3
+
+        /** Less sound than this is too little to tell whether both sides carry the same. */
+        const val SAME_MIN_ACTIVE_MS = 2_000L
+
+        /** The same sound twice measures the same; on a Xiaomi 14T Pro, to a tenth of a decibel. */
+        const val SAME_LEVEL_DB = 0.5f
+
+        /**
+         * How much of the time that one side carries sound the other one must as well. Not all of
+         * it, because of the offset between two recorders; people taking turns stay far below.
+         */
+        const val SAME_OVERLAP = 0.8
     }
 }
 
@@ -178,6 +213,9 @@ fun chooseRecording(
     // recording. The two lengths are deliberately not compared: the direct stream only starts
     // flowing when the call connects, so it is naturally shorter by the time spent ringing.
     !direct.completed || directStartDelayMs > MAX_MISSING_MS || direct.longestStallMs > MAX_MISSING_MS -> Keep.BOTH
+    // One person twice, so the other one is missing. Usually that is you, and the microphone
+    // recording is the only one with your voice.
+    direct.sameOnBothSides -> Keep.BOTH
     // You are not in it. Where your side is a microphone that Android can silence in favour of
     // another recorder, that means it was not heard, and the microphone recording is the only
     // one with your voice. (You may also just not have said a word: then nothing is lost by

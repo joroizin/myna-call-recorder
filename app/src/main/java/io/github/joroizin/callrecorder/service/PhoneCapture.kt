@@ -1,5 +1,7 @@
 package io.github.joroizin.callrecorder.service
 
+import io.github.joroizin.callrecorder.data.TelephonySource
+
 /** How the phone is carrying the call right now, as told by Android's audio mode. */
 enum class CallAudio {
     /** "In call": the sound runs through the phone's telephony audio. */
@@ -108,4 +110,24 @@ fun phoneCaptureStep(
         }
     }
     PhoneCapture.OVER -> PhoneCaptureStep.NOTHING
+}
+
+/**
+ * What to read the next phone call from, after one that was read from [used].
+ *
+ * Android does not say whether a phone delivers the two sides of a call properly, and a list of
+ * models would never be complete. But a capture shows it: when both sides carry the same voice,
+ * the source is no good on this phone. The call it shows on is not lost, because its microphone
+ * recording is kept as well.
+ *
+ * Every phone starts with the two sources, and one on which they work never leaves them. The
+ * stereo source gets one chance. If it turns out no better, the phone goes back for good instead
+ * of alternating between two sources that both fail.
+ *
+ * No Android types, so it runs in unit tests (PhoneCaptureTest).
+ */
+fun nextTelephonySource(used: TelephonySource, sameOnBothSides: Boolean): TelephonySource = when {
+    !sameOnBothSides -> used
+    used == TelephonySource.TWO_SOURCES -> TelephonySource.STEREO
+    else -> TelephonySource.TWO_SOURCES_ONLY
 }

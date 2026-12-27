@@ -12,6 +12,18 @@ enum class Boost(val label: String, val maxGainDb: Float) {
     HIGH("High", 42f),
 }
 
+/** What high quality recording reads a phone call from. Not a setting: the app finds it out. */
+enum class TelephonySource {
+    /** Each side from a source of its own. Works on most phones, so it is where every phone starts. */
+    TWO_SOURCES,
+
+    /** One stereo source: the phone delivered the same voice from both of the two sources. */
+    STEREO,
+
+    /** The stereo source had the same voice on both sides as well, so it is not tried again. */
+    TWO_SOURCES_ONLY,
+}
+
 /** How long a recording is kept before it is deleted automatically. */
 enum class Retention(val label: String, val days: Int?) {
     DAY_1("1 day", 1),
@@ -41,6 +53,8 @@ data class AppSettings(
     val retention: Retention = Retention.DAYS_90,
     /** Also capture phone calls from the call audio itself, through Shizuku, when it is running. */
     val directCapture: Boolean = false,
+    /** Direct captures of phone calls only: what this phone needs, as learned from past calls. */
+    val telephonySource: TelephonySource = TelephonySource.TWO_SOURCES,
     /** Direct captures only: keep the two sides apart as a stereo file instead of mixing them. */
     val separateChannels: Boolean = false,
     /** The user chose "Not now" for the optional setup items on the home screen. */
@@ -74,6 +88,8 @@ class SettingsStore(context: Context) {
             retention = Retention.entries.firstOrNull { it.name == prefs.getString("retention", null) }
                 ?: d.retention,
             directCapture = prefs.getBoolean("directCapture", d.directCapture),
+            telephonySource = TelephonySource.entries
+                .firstOrNull { it.name == prefs.getString("telephonySource", null) } ?: d.telephonySource,
             separateChannels = prefs.getBoolean("separateChannels", d.separateChannels),
             hideSetupHints = prefs.getBoolean("hideSetupHints", d.hideSetupHints),
             recordingsTree = prefs.getString("recordingsTree", null),
@@ -95,6 +111,7 @@ class SettingsStore(context: Context) {
             .putInt("bitrateKbps", v.bitrateKbps)
             .putString("retention", v.retention.name)
             .putBoolean("directCapture", v.directCapture)
+            .putString("telephonySource", v.telephonySource.name)
             .putBoolean("separateChannels", v.separateChannels)
             .putBoolean("hideSetupHints", v.hideSetupHints)
             .putString("recordingsTree", v.recordingsTree)
