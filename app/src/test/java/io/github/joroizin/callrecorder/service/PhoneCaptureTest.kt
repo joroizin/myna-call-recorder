@@ -1,5 +1,6 @@
 package io.github.joroizin.callrecorder.service
 
+import io.github.joroizin.callrecorder.data.TelephonySource
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -99,5 +100,25 @@ class PhoneCaptureTest {
         assertEquals(PhoneCaptureStep.OPEN, step(PhoneCapture.IDLE, CallAudio.INTERNET, microphone = false))
         assertEquals(PhoneCaptureStep.NOTHING, step(PhoneCapture.RUNNING, CallAudio.INTERNET, microphone = false))
         assertEquals(PhoneCaptureStep.NOTHING, step(PhoneCapture.OPENING, CallAudio.INTERNET, microphone = false))
+    }
+
+    @Test
+    fun `a phone on which the two sources work stays with them`() {
+        assertEquals(TelephonySource.TWO_SOURCES, nextTelephonySource(TelephonySource.TWO_SOURCES, sameOnBothSides = false))
+    }
+
+    @Test
+    fun `a phone that delivers one voice on both sides is read in stereo from the next call on`() {
+        val next = nextTelephonySource(TelephonySource.TWO_SOURCES, sameOnBothSides = true)
+        assertEquals(TelephonySource.STEREO, next)
+        assertEquals(TelephonySource.STEREO, nextTelephonySource(next, sameOnBothSides = false))
+    }
+
+    @Test
+    fun `a phone on which stereo is no better goes back for good`() {
+        val next = nextTelephonySource(TelephonySource.STEREO, sameOnBothSides = true)
+        assertEquals(TelephonySource.TWO_SOURCES_ONLY, next)
+        assertEquals(TelephonySource.TWO_SOURCES_ONLY, nextTelephonySource(next, sameOnBothSides = true))
+        assertEquals(TelephonySource.TWO_SOURCES_ONLY, nextTelephonySource(next, sameOnBothSides = false))
     }
 }

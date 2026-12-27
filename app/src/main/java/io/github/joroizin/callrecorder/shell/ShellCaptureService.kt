@@ -84,8 +84,11 @@ class ShellCaptureService(context: Context?) : IShellCapture.Stub() {
         stopLocked()
         error = null
         val context = shellContext ?: return fail("no context in the capture process")
-        val opened = (if (mode == CaptureStream.MODE_INTERNET) openInternet(context) else openPhone(context))
-            ?: return null
+        val opened = when (mode) {
+            CaptureStream.MODE_INTERNET -> openInternet(context)
+            CaptureStream.MODE_PHONE_STEREO -> openPhoneStereo(context) ?: openPhone(context)
+            else -> openPhone(context)
+        } ?: return null
         val pipe = try {
             ParcelFileDescriptor.createPipe()
         } catch (e: IOException) {
@@ -201,6 +204,25 @@ class ShellCaptureService(context: Context?) : IShellCapture.Stub() {
     }
 
     /**
+     * Some phones deliver the other party from both VOICE_UPLINK and VOICE_DOWNLINK when the two
+     * are open together, and you from neither. On such a phone (a Xiaomi 14T Pro) VOICE_CALL,
+     * opened in stereo, has one side of the call in each channel. That is not something Android
+     * promises, so it is only used where the usual way is known to fail, see
+     * [io.github.joroizin.callrecorder.service.nextTelephonySource].
+     */
+    private fun openPhoneStereo(context: Context): Capture? {
+        for (rate in SAMPLE_RATES) {
+            try {
+                val call = record(context, MediaRecorder.AudioSource.VOICE_CALL, rate, stereo = true)
+                return Capture(CaptureStream.Format(rate, 2, CaptureStream.LAYOUT_SPLIT_STEREO), listOf(call))
+            } catch (e: Exception) {
+                Log.w(TAG, "voice call in stereo @ $rate Hz: $e")
+            }
+        }
+        return null
+    }
+
+    /**
      * An internet call: your side from the microphone, the other side from what the calling app
      * plays. The voice-communication microphone source is tried first because it is the one the
      * calling app itself uses, with the echo of the other person already removed.
@@ -245,10 +267,19 @@ class ShellCaptureService(context: Context?) : IShellCapture.Stub() {
      * and the calling app's compete: either the other person stops hearing you, or your side of
      * the recording is silent. Declared not privacy sensitive, it records next to the calling
      * app, which the shell user is allowed to do. The call audio sources do not take the setting.
+     * @param stereo open two channels, and fail if the phone only has one to give.
      */
     @SuppressLint("MissingPermission") // held by the shell user, not by the app
-    private fun record(context: Context, source: Int, rate: Int, microphone: Boolean = false): AudioRecord {
-        val minBytes = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+    private fun record(
+        context: Context,
+        source: Int,
+        rate: Int,
+        microphone: Boolean = false,
+        stereo: Boolean = false,
+    ): AudioRecord {
+        val channelMask = if (stereo) AudioFormat.CHANNEL_IN_STEREO else AudioFormat.CHANNEL_IN_MONO
+        val halfSecond = if (stereo) rate * 2 else rate // in bytes
+        val minBytes = AudioRecord.getMinBufferSize(rate, channelMask, AudioFormat.ENCODING_PCM_16BIT)
         check(minBytes > 0) { "rate not supported" }
         val record = AudioRecord.Builder()
             .setContext(context)
@@ -258,13 +289,14 @@ class ShellCaptureService(context: Context?) : IShellCapture.Stub() {
                 AudioFormat.Builder()
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .setSampleRate(rate)
-                    .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                    .setChannelMask(channelMask)
                     .build()
             )
-            .setBufferSizeInBytes(max(minBytes * 4, rate)) // at least 0.5 s
+            .setBufferSizeInBytes(max(minBytes * 4, halfSecond))
             .build()
         try {
             check(record.state == AudioRecord.STATE_INITIALIZED) { "not initialized" }
+            check(!stereo || record.channelCount == 2) { "not stereo" }
             record.startRecording()
             check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "did not start" }
         } catch (e: Exception) {
@@ -284,26 +316,33 @@ class ShellCaptureService(context: Context?) : IShellCapture.Stub() {
     private fun pump(capture: Capture, out: OutputStream) {
         runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
         val records = capture.records
-        val channels = records.size
+        val channels = capture.format.channels
         val block = capture.format.sampleRate / 50 // 20 ms
-        val samples = Array(channels) { ShortArray(block) }
+        // One recorder can deliver both channels, already interleaved.
+        val stereo = capture.format.layout == CaptureStream.LAYOUT_SPLIT_STEREO
+        val samples = Array(records.size) { ShortArray(if (stereo) block * 2 else block) }
         val bytes = ByteBuffer.allocate(block * channels * 2).order(ByteOrder.LITTLE_ENDIAN)
         try {
             out.write(CaptureStream.header(capture.format))
             while (running) {
                 var frames = block
-                for (c in 0 until channels) {
-                    val n = records[c].read(samples[c], 0, block)
+                for (r in records.indices) {
+                    val n = records[r].read(samples[r], 0, samples[r].size)
                     if (n < 0) {
                         if (running) error = "AudioRecord.read returned $n"
                         return
                     }
-                    frames = min(frames, n)
+                    frames = min(frames, if (stereo) n / 2 else n)
                 }
                 if (frames == 0) continue
                 bytes.clear()
-                for (i in 0 until frames) {
-                    for (c in 0 until channels) bytes.putShort(samples[c][i])
+                if (stereo) {
+                    CaptureStream.putYouFirst(samples[0], frames)
+                    for (i in 0 until frames * 2) bytes.putShort(samples[0][i])
+                } else {
+                    for (i in 0 until frames) {
+                        for (c in 0 until channels) bytes.putShort(samples[c][i])
+                    }
                 }
                 out.write(bytes.array(), 0, frames * channels * 2)
             }

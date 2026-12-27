@@ -22,7 +22,8 @@ import kotlin.system.exitProcess
  *         io.github.joroizin.callrecorder.shell.CaptureProbe 20 phone
  *
  * Arguments: seconds to capture, then `phone` (default) or `internet` for the kind of call that
- * is in progress. Run it during a call. It stores nothing and prints the format it got and the
+ * is in progress. `phone stereo` reads a phone call from the stereo call audio, which the app
+ * turns to when both sides carry the same voice. Run it during a call. It stores nothing and prints the format it got and the
  * level of each side.
  *
  * `internet tone` needs no call: it plays a faint tone the way a calling app plays the other
@@ -34,10 +35,17 @@ object CaptureProbe {
         val seconds = args.getOrNull(0)?.toIntOrNull() ?: 10
         val internet = args.getOrNull(1) == "internet"
         val tone = args.getOrNull(2) == "tone"
+        val stereo = args.getOrNull(2) == "stereo"
         @Suppress("DEPRECATION")
         Looper.prepareMainLooper()
         val service = ShellCaptureService()
-        val pipe = service.start(if (internet) CaptureStream.MODE_INTERNET else CaptureStream.MODE_PHONE)
+        val pipe = service.start(
+            when {
+                internet -> CaptureStream.MODE_INTERNET
+                stereo -> CaptureStream.MODE_PHONE_STEREO
+                else -> CaptureStream.MODE_PHONE
+            }
+        )
         if (pipe == null) {
             println("FAILED to start: ${service.lastError()}")
             exitProcess(1)
@@ -91,12 +99,13 @@ object CaptureProbe {
         val stats = mixer.stats(completed = frames >= wanted)
         if (timedOut.get()) println("the phone stopped delivering audio (normal when no call is connected)")
         println("captured ${stats.durationMs} ms of the $seconds s asked for, error=${service.lastError()}")
-        if (format.layout == CaptureStream.LAYOUT_SPLIT) {
+        if (format.channels == 2) {
             println("you:         %.1f dBFS".format(stats.nearLevelDb))
             println(
                 "other party: %.1f dBFS, heard for ${stats.farEndActiveMs} ms, any sound for ${stats.farEndSignalMs} ms"
                     .format(stats.farLevelDb)
             )
+            if (stats.sameOnBothSides) println("both sides carry the same voice: one of you is missing")
         } else {
             println("call (mixed): %.1f dBFS, audio for ${stats.farEndActiveMs} ms".format(stats.nearLevelDb))
         }

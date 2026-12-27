@@ -5,7 +5,21 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
-Nothing yet.
+### Fixed
+
+- **High quality recordings of phone calls had the other person twice, with an echo, and not
+  you.** Some phones, a Xiaomi 14T Pro for example, deliver the other person's voice on both
+  sides of the call. Myna now notices that at the end of the call, keeps the standard quality
+  recording of it as well, and reads the following calls from a different source, one that has
+  each of you on your own side on that phone. Nothing changes on phones where high quality
+  recording already works.
+
+### Changed
+
+- The diagnostic log says when a call had the same voice on both sides, and
+  `high quality: finished` shows when the call was read from the other source.
+- `CaptureProbe`, in debug builds, takes `phone stereo` to try the other source, and says when
+  both sides carry the same voice.
 
 ## 1.9 - 2026-12-14
 

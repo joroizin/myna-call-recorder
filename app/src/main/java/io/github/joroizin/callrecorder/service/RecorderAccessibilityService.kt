@@ -18,6 +18,7 @@ import android.view.accessibility.AccessibilityEvent
 import io.github.joroizin.callrecorder.app
 import io.github.joroizin.callrecorder.audio.CallRecorder
 import io.github.joroizin.callrecorder.audio.DirectRecorder
+import io.github.joroizin.callrecorder.audio.DirectStats
 import io.github.joroizin.callrecorder.audio.chooseRecording
 import io.github.joroizin.callrecorder.data.AppSettings
 import io.github.joroizin.callrecorder.data.Boost
@@ -25,6 +26,7 @@ import io.github.joroizin.callrecorder.data.CallKind
 import io.github.joroizin.callrecorder.data.DiagLog
 import io.github.joroizin.callrecorder.data.Direction
 import io.github.joroizin.callrecorder.data.Source
+import io.github.joroizin.callrecorder.data.TelephonySource
 import io.github.joroizin.callrecorder.shell.CaptureStream
 import io.github.joroizin.callrecorder.shell.IShellCapture
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -530,7 +532,11 @@ class RecorderAccessibilityService : AccessibilityService() {
                 Thread({
                     var detail: String? = null
                     val internet = s.kind == CallKind.VOIP || method == CaptureMethod.INTERNET
-                    val mode = if (internet) CaptureStream.MODE_INTERNET else CaptureStream.MODE_PHONE
+                    val mode = when {
+                        internet -> CaptureStream.MODE_INTERNET
+                        settings.telephonySource == TelephonySource.STEREO -> CaptureStream.MODE_PHONE_STEREO
+                        else -> CaptureStream.MODE_PHONE
+                    }
                     val pipe = try {
                         service.start(mode).also { if (it == null) detail = service.lastError() }
                     } catch (e: Exception) {
@@ -867,6 +873,8 @@ class RecorderAccessibilityService : AccessibilityService() {
                 )
             }
 
+            if (take != null && !take.internet && stats != null) learnTelephonySource(s.settings.telephonySource, stats)
+
             val micMs = mic?.durationMs?.takeIf { it >= MIN_DURATION_MS }
             val directStats = stats?.takeIf { it.durationMs >= MIN_DURATION_MS }
             val keep = chooseRecording(micMs, directStats, take?.startDelayMs ?: 0, take?.internet == true)
@@ -926,6 +934,17 @@ class RecorderAccessibilityService : AccessibilityService() {
                 releaseLinkIfIdle()
             }
         }
+    }
+
+    /** Remembers for the next phone call if this one showed that its source is no good. */
+    private fun learnTelephonySource(used: TelephonySource, stats: DirectStats) {
+        val next = nextTelephonySource(used, stats.sameOnBothSides)
+        if (next == used) return
+        DiagLog.log(
+            "high quality: both sides carried the same voice; the next phone call is read from " +
+                if (next == TelephonySource.STEREO) "stereo call audio" else "two separate sources again"
+        )
+        app.settings.update { it.copy(telephonySource = next) }
     }
 
     /** The call log entry is written a moment after the call ends, so retry a few times. */

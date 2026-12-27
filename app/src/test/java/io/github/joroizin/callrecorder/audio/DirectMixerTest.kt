@@ -238,6 +238,61 @@ class DirectMixerTest {
         assertEquals(Keep.DIRECT, chooseRecording(micMs = 60_000, direct = withoutYou))
     }
 
+    /** What a mixer makes of a call given as (seconds, your amplitude, theirs), one after the other. */
+    private fun callOf(vararg parts: Triple<Double, Int, Int>): DirectStats {
+        val mixer = DirectMixer(split, separateChannels = false, maxGainDb = 0f)
+        for ((seconds, near, far) in parts) run(mixer, stereo(seconds, near, far), 2)
+        return mixer.stats(completed = true)
+    }
+
+    @Test
+    fun `one voice on both sides is recognised`() {
+        // Xiaomi 14T Pro: the other party came from both sources, equally loud.
+        val doubled = callOf(Triple(3.0, 4_000, 4_000), Triple(2.0, 0, 0), Triple(1.0, 2_000, 2_000))
+        assertTrue(doubled.sameOnBothSides)
+        assertEquals(Keep.BOTH, chooseRecording(micMs = 6_000, direct = doubled))
+        assertEquals(Keep.DIRECT, chooseRecording(micMs = null, direct = doubled))
+    }
+
+    @Test
+    fun `one voice on both sides is recognised although the two recorders are not in step`() {
+        val offset = rate / 20 * 2 // 50 ms of stereo frames, between one side and the other
+        val input = ShortArray(rate * 12) // 6 s
+        for (i in input.indices step 2) {
+            fun voice(at: Int): Short {
+                val frame = at / 2
+                val speaking = frame >= 0 && frame % rate < rate * 3 / 4
+                return if (speaking) (4_000 * sin(2 * PI * 440 * frame / rate)).toInt().toShort() else 0
+            }
+            input[i] = voice(i)
+            input[i + 1] = voice(i - offset)
+        }
+        val mixer = DirectMixer(split, separateChannels = false, maxGainDb = 0f)
+        run(mixer, input, 2)
+        assertTrue(mixer.stats(completed = true).sameOnBothSides)
+    }
+
+    @Test
+    fun `two people are not taken for one`() {
+        // Equally loud and for equally long, but taking turns.
+        val turns = callOf(Triple(3.0, 4_000, 0), Triple(3.0, 0, 4_000))
+        assertFalse(turns.sameOnBothSides)
+        assertEquals(Keep.DIRECT, chooseRecording(micMs = 6_000, direct = turns))
+        // Talking over each other all the time, but not equally loud.
+        assertFalse(callOf(Triple(5.0, 4_000, 3_000)).sameOnBothSides)
+        // Too short to tell.
+        assertFalse(callOf(Triple(1.0, 4_000, 4_000)).sameOnBothSides)
+        // Silence is the same on both sides as well, and says nothing about the source.
+        assertFalse(callOf(Triple(5.0, 0, 0)).sameOnBothSides)
+    }
+
+    @Test
+    fun `a mix of both sides has no sides to compare`() {
+        val whole = DirectMixer(mixed, separateChannels = false, maxGainDb = 0f)
+        run(whole, stereo(5.0, nearAmplitude = 4_000, farAmplitude = 4_000), 1)
+        assertFalse(whole.stats(completed = true).sameOnBothSides)
+    }
+
     @Test
     fun `each side is measured on its own`() {
         val mixer = DirectMixer(split, separateChannels = true, maxGainDb = 0f)
@@ -272,6 +327,8 @@ class DirectMixerTest {
     fun `header survives a round trip`() {
         assertEquals(split, CaptureStream.parse(CaptureStream.header(split)))
         assertEquals(mixed, CaptureStream.parse(CaptureStream.header(mixed)))
+        val stereo = CaptureStream.Format(rate, 2, CaptureStream.LAYOUT_SPLIT_STEREO)
+        assertEquals(stereo, CaptureStream.parse(CaptureStream.header(stereo)))
     }
 
     @Test
@@ -281,5 +338,12 @@ class DirectMixerTest {
         // A layout that does not match its channel count.
         assertNull(CaptureStream.parse(CaptureStream.header(CaptureStream.Format(rate, 1, CaptureStream.LAYOUT_SPLIT))))
         assertFalse(CaptureStream.parse(CaptureStream.header(split)) == mixed)
+    }
+
+    @Test
+    fun `stereo call audio is turned around so that you come first`() {
+        val stereo = shortArrayOf(-1, 1, -2, 2, -3, 3)
+        CaptureStream.putYouFirst(stereo, frames = 2)
+        assertArrayEquals(shortArrayOf(1, -1, 2, -2, -3, 3), stereo)
     }
 }
